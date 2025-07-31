@@ -1,0 +1,813 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>cors: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/rs/cors/cors.go (97.4%)</option>
+				
+				<option value="file1">github.com/rs/cors/internal/sortedset.go (100.0%)</option>
+				
+				<option value="file2">github.com/rs/cors/utils.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">/*
+Package cors is net/http handler to handle CORS related requests
+as defined by http://www.w3.org/TR/cors/
+
+You can configure it by passing an option struct to cors.New:
+
+        c := cors.New(cors.Options{
+            AllowedOrigins:   []string{"foo.com"},
+            AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodDelete},
+            AllowCredentials: true,
+        })
+
+Then insert the handler in the chain:
+
+        handler = c.Handler(handler)
+
+See Options documentation for more options.
+
+The resulting handler is a standard net/http handler.
+*/
+package cors
+
+import (
+        "log"
+        "net/http"
+        "os"
+        "slices"
+        "strconv"
+        "strings"
+
+        "github.com/rs/cors/internal"
+)
+
+var (
+        headerVaryOrigin = []string{"Origin"}
+        headerOriginAll  = []string{"*"}
+        headerTrue       = []string{"true"}
+)
+
+// Options is a configuration container to setup the CORS middleware.
+type Options struct {
+        // AllowedOrigins is a list of origins a cross-domain request can be executed from.
+        // If the special "*" value is present in the list, all origins will be allowed.
+        // An origin may contain a wildcard (*) to replace 0 or more characters
+        // (i.e.: http://*.domain.com). Usage of wildcards implies a small performance penalty.
+        // Only one wildcard can be used per origin.
+        // Default value is ["*"]
+        AllowedOrigins []string
+        // AllowOriginFunc is a custom function to validate the origin. It take the
+        // origin as argument and returns true if allowed or false otherwise. If
+        // this option is set, the content of `AllowedOrigins` is ignored.
+        AllowOriginFunc func(origin string) bool
+        // AllowOriginRequestFunc is a custom function to validate the origin. It
+        // takes the HTTP Request object and the origin as argument and returns true
+        // if allowed or false otherwise. If headers are used take the decision,
+        // consider using AllowOriginVaryRequestFunc instead. If this option is set,
+        // the contents of `AllowedOrigins`, `AllowOriginFunc` are ignored.
+        //
+        // Deprecated: use `AllowOriginVaryRequestFunc` instead.
+        AllowOriginRequestFunc func(r *http.Request, origin string) bool
+        // AllowOriginVaryRequestFunc is a custom function to validate the origin.
+        // It takes the HTTP Request object and the origin as argument and returns
+        // true if allowed or false otherwise with a list of headers used to take
+        // that decision if any so they can be added to the Vary header. If this
+        // option is set, the contents of `AllowedOrigins`, `AllowOriginFunc` and
+        // `AllowOriginRequestFunc` are ignored.
+        AllowOriginVaryRequestFunc func(r *http.Request, origin string) (bool, []string)
+        // AllowedMethods is a list of methods the client is allowed to use with
+        // cross-domain requests. Default value is simple methods (HEAD, GET and POST).
+        AllowedMethods []string
+        // AllowedHeaders is list of non simple headers the client is allowed to use with
+        // cross-domain requests.
+        // If the special "*" value is present in the list, all headers will be allowed.
+        // Default value is [].
+        AllowedHeaders []string
+        // ExposedHeaders indicates which headers are safe to expose to the API of a CORS
+        // API specification
+        ExposedHeaders []string
+        // MaxAge indicates how long (in seconds) the results of a preflight request
+        // can be cached. Default value is 0, which stands for no
+        // Access-Control-Max-Age header to be sent back, resulting in browsers
+        // using their default value (5s by spec). If you need to force a 0 max-age,
+        // set `MaxAge` to a negative value (ie: -1).
+        MaxAge int
+        // AllowCredentials indicates whether the request can include user credentials like
+        // cookies, HTTP authentication or client side SSL certificates.
+        AllowCredentials bool
+        // AllowPrivateNetwork indicates whether to accept cross-origin requests over a
+        // private network.
+        AllowPrivateNetwork bool
+        // OptionsPassthrough instructs preflight to let other potential next handlers to
+        // process the OPTIONS method. Turn this on if your application handles OPTIONS.
+        OptionsPassthrough bool
+        // Provides a status code to use for successful OPTIONS requests.
+        // Default value is http.StatusNoContent (204).
+        OptionsSuccessStatus int
+        // Debugging flag adds additional output to debug server side CORS issues
+        Debug bool
+        // Adds a custom logger, implies Debug is true
+        Logger Logger
+}
+
+// Logger generic interface for logger
+type Logger interface {
+        Printf(string, ...any)
+}
+
+// Cors http handler
+type Cors struct {
+        // Debug logger
+        Log Logger
+        // Normalized list of plain allowed origins
+        allowedOrigins []string
+        // List of allowed origins containing wildcards
+        allowedWOrigins []wildcard
+        // Optional origin validator function
+        allowOriginFunc func(r *http.Request, origin string) (bool, []string)
+        // Normalized list of allowed headers
+        // Note: the Fetch standard guarantees that CORS-unsafe request-header names
+        // (i.e. the values listed in the Access-Control-Request-Headers header)
+        // are unique and sorted;
+        // see https://fetch.spec.whatwg.org/#cors-unsafe-request-header-names.
+        allowedHeaders internal.SortedSet
+        // Normalized list of allowed methods
+        allowedMethods []string
+        // Pre-computed normalized list of exposed headers
+        exposedHeaders []string
+        // Pre-computed maxAge header value
+        maxAge []string
+        // Set to true when allowed origins contains a "*"
+        allowedOriginsAll bool
+        // Set to true when allowed headers contains a "*"
+        allowedHeadersAll bool
+        // Status code to use for successful OPTIONS requests
+        optionsSuccessStatus int
+        allowCredentials     bool
+        allowPrivateNetwork  bool
+        optionPassthrough    bool
+        preflightVary        []string
+}
+
+// New creates a new Cors handler with the provided options.
+func New(options Options) *Cors <span class="cov8" title="1">{
+        c := &amp;Cors{
+                allowCredentials:    options.AllowCredentials,
+                allowPrivateNetwork: options.AllowPrivateNetwork,
+                optionPassthrough:   options.OptionsPassthrough,
+                Log:                 options.Logger,
+        }
+        if options.Debug &amp;&amp; c.Log == nil </span><span class="cov8" title="1">{
+                c.Log = log.New(os.Stdout, "[cors] ", log.LstdFlags)
+        }</span>
+
+        // Allowed origins
+        <span class="cov8" title="1">switch </span>{
+        case options.AllowOriginVaryRequestFunc != nil:<span class="cov8" title="1">
+                c.allowOriginFunc = options.AllowOriginVaryRequestFunc</span>
+        case options.AllowOriginRequestFunc != nil:<span class="cov8" title="1">
+                c.allowOriginFunc = func(r *http.Request, origin string) (bool, []string) </span><span class="cov8" title="1">{
+                        return options.AllowOriginRequestFunc(r, origin), nil
+                }</span>
+        case options.AllowOriginFunc != nil:<span class="cov8" title="1">
+                c.allowOriginFunc = func(r *http.Request, origin string) (bool, []string) </span><span class="cov8" title="1">{
+                        return options.AllowOriginFunc(origin), nil
+                }</span>
+        case len(options.AllowedOrigins) == 0:<span class="cov8" title="1">
+                if c.allowOriginFunc == nil </span><span class="cov8" title="1">{
+                        // Default is all origins
+                        c.allowedOriginsAll = true
+                }</span>
+        default:<span class="cov8" title="1">
+                c.allowedOrigins = []string{}
+                c.allowedWOrigins = []wildcard{}
+                for _, origin := range options.AllowedOrigins </span><span class="cov8" title="1">{
+                        // Note: for origins matching, the spec requires a case-sensitive matching.
+                        // As it may error prone, we chose to ignore the spec here.
+                        origin = strings.ToLower(origin)
+                        if origin == "*" </span><span class="cov8" title="1">{
+                                // If "*" is present in the list, turn the whole list into a match all
+                                c.allowedOriginsAll = true
+                                c.allowedOrigins = nil
+                                c.allowedWOrigins = nil
+                                break</span>
+                        } else<span class="cov8" title="1"> if prefix, suffix, ok := strings.Cut(origin, "*"); ok </span><span class="cov8" title="1">{
+                                // Split the origin in two: start and end string without the *
+                                w := wildcard{prefix, suffix}
+                                c.allowedWOrigins = append(c.allowedWOrigins, w)
+                        }</span> else<span class="cov8" title="1"> {
+                                c.allowedOrigins = append(c.allowedOrigins, origin)
+                        }</span>
+                }
+        }
+
+        // Allowed Headers
+        // Note: the Fetch standard guarantees that CORS-unsafe request-header names
+        // (i.e. the values listed in the Access-Control-Request-Headers header)
+        // are lowercase; see https://fetch.spec.whatwg.org/#cors-unsafe-request-header-names.
+        <span class="cov8" title="1">if len(options.AllowedHeaders) == 0 </span><span class="cov8" title="1">{
+                // Use sensible defaults
+                c.allowedHeaders = internal.NewSortedSet("accept", "content-type", "x-requested-with")
+        }</span> else<span class="cov8" title="1"> {
+                normalized := convert(options.AllowedHeaders, strings.ToLower)
+                c.allowedHeaders = internal.NewSortedSet(normalized...)
+                if slices.Contains(options.AllowedHeaders, "*") </span><span class="cov8" title="1">{
+                        c.allowedHeadersAll = true
+                        c.allowedHeaders = internal.SortedSet{}
+                }</span>
+        }
+
+        // Allowed Methods
+        <span class="cov8" title="1">if len(options.AllowedMethods) == 0 </span><span class="cov8" title="1">{
+                // Default is spec's "simple" methods
+                c.allowedMethods = []string{http.MethodGet, http.MethodPost, http.MethodHead}
+        }</span> else<span class="cov8" title="1"> {
+                c.allowedMethods = options.AllowedMethods
+        }</span>
+
+        // Options Success Status Code
+        <span class="cov8" title="1">if options.OptionsSuccessStatus == 0 </span><span class="cov8" title="1">{
+                c.optionsSuccessStatus = http.StatusNoContent
+        }</span> else<span class="cov8" title="1"> {
+                c.optionsSuccessStatus = options.OptionsSuccessStatus
+        }</span>
+
+        // Pre-compute exposed headers header value
+        <span class="cov8" title="1">if len(options.ExposedHeaders) &gt; 0 </span><span class="cov8" title="1">{
+                c.exposedHeaders = []string{strings.Join(convert(options.ExposedHeaders, http.CanonicalHeaderKey), ", ")}
+        }</span>
+
+        // Pre-compute prefight Vary header to save allocations
+        <span class="cov8" title="1">if c.allowPrivateNetwork </span><span class="cov8" title="1">{
+                c.preflightVary = []string{"Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"}
+        }</span> else<span class="cov8" title="1"> {
+                c.preflightVary = []string{"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}
+        }</span>
+
+        // Precompute max-age
+        <span class="cov8" title="1">if options.MaxAge &gt; 0 </span><span class="cov8" title="1">{
+                c.maxAge = []string{strconv.Itoa(options.MaxAge)}
+        }</span> else<span class="cov8" title="1"> if options.MaxAge &lt; 0 </span><span class="cov8" title="1">{
+                c.maxAge = []string{"0"}
+        }</span>
+
+        <span class="cov8" title="1">return c</span>
+}
+
+// Default creates a new Cors handler with default options.
+func Default() *Cors <span class="cov8" title="1">{
+        return New(Options{})
+}</span>
+
+// AllowAll create a new Cors handler with permissive configuration allowing all
+// origins with all standard methods with any header and credentials.
+func AllowAll() *Cors <span class="cov0" title="0">{
+        return New(Options{
+                AllowedOrigins: []string{"*"},
+                AllowedMethods: []string{
+                        http.MethodHead,
+                        http.MethodGet,
+                        http.MethodPost,
+                        http.MethodPut,
+                        http.MethodPatch,
+                        http.MethodDelete,
+                },
+                AllowedHeaders:   []string{"*"},
+                AllowCredentials: false,
+        })
+}</span>
+
+// Handler apply the CORS specification on the request, and add relevant CORS headers
+// as necessary.
+func (c *Cors) Handler(h http.Handler) http.Handler <span class="cov8" title="1">{
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                if r.Method == http.MethodOptions &amp;&amp; r.Header.Get("Access-Control-Request-Method") != "" </span><span class="cov8" title="1">{
+                        c.logf("Handler: Preflight request")
+                        c.handlePreflight(w, r)
+                        // Preflight requests are standalone and should stop the chain as some other
+                        // middleware may not handle OPTIONS requests correctly. One typical example
+                        // is authentication middleware ; OPTIONS requests won't carry authentication
+                        // headers (see #1)
+                        if c.optionPassthrough </span><span class="cov8" title="1">{
+                                h.ServeHTTP(w, r)
+                        }</span> else<span class="cov8" title="1"> {
+                                w.WriteHeader(c.optionsSuccessStatus)
+                        }</span>
+                } else<span class="cov8" title="1"> {
+                        c.logf("Handler: Actual request")
+                        c.handleActualRequest(w, r)
+                        h.ServeHTTP(w, r)
+                }</span>
+        })
+}
+
+// HandlerFunc provides Martini compatible handler
+func (c *Cors) HandlerFunc(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        if r.Method == http.MethodOptions &amp;&amp; r.Header.Get("Access-Control-Request-Method") != "" </span><span class="cov8" title="1">{
+                c.logf("HandlerFunc: Preflight request")
+                c.handlePreflight(w, r)
+
+                w.WriteHeader(c.optionsSuccessStatus)
+        }</span> else<span class="cov8" title="1"> {
+                c.logf("HandlerFunc: Actual request")
+                c.handleActualRequest(w, r)
+        }</span>
+}
+
+// Negroni compatible interface
+func (c *Cors) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) <span class="cov8" title="1">{
+        if r.Method == http.MethodOptions &amp;&amp; r.Header.Get("Access-Control-Request-Method") != "" </span><span class="cov8" title="1">{
+                c.logf("ServeHTTP: Preflight request")
+                c.handlePreflight(w, r)
+                // Preflight requests are standalone and should stop the chain as some other
+                // middleware may not handle OPTIONS requests correctly. One typical example
+                // is authentication middleware ; OPTIONS requests won't carry authentication
+                // headers (see #1)
+                if c.optionPassthrough </span><span class="cov8" title="1">{
+                        next(w, r)
+                }</span> else<span class="cov8" title="1"> {
+                        w.WriteHeader(c.optionsSuccessStatus)
+                }</span>
+        } else<span class="cov8" title="1"> {
+                c.logf("ServeHTTP: Actual request")
+                c.handleActualRequest(w, r)
+                next(w, r)
+        }</span>
+}
+
+// handlePreflight handles pre-flight CORS requests
+func (c *Cors) handlePreflight(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        headers := w.Header()
+        origin := r.Header.Get("Origin")
+
+        // Always set Vary headers
+        // see https://github.com/rs/cors/issues/10,
+        //     https://github.com/rs/cors/commit/dbdca4d95feaa7511a46e6f1efb3b3aa505bc43f#commitcomment-12352001
+        if vary, found := headers["Vary"]; found </span><span class="cov0" title="0">{
+                headers["Vary"] = append(vary, c.preflightVary[0])
+        }</span> else<span class="cov8" title="1"> {
+                headers["Vary"] = c.preflightVary
+        }</span>
+        <span class="cov8" title="1">allowed, additionalVaryHeaders := c.isOriginAllowed(r, origin)
+        if len(additionalVaryHeaders) &gt; 0 </span><span class="cov0" title="0">{
+                headers.Add("Vary", strings.Join(convert(additionalVaryHeaders, http.CanonicalHeaderKey), ", "))
+        }</span>
+
+        <span class="cov8" title="1">if origin == "" </span><span class="cov8" title="1">{
+                c.logf("  Preflight aborted: empty origin")
+                return
+        }</span>
+        <span class="cov8" title="1">if !allowed </span><span class="cov8" title="1">{
+                c.logf("  Preflight aborted: origin '%s' not allowed", origin)
+                return
+        }</span>
+
+        <span class="cov8" title="1">reqMethod := r.Header.Get("Access-Control-Request-Method")
+        if !c.isMethodAllowed(reqMethod) </span><span class="cov8" title="1">{
+                c.logf("  Preflight aborted: method '%s' not allowed", reqMethod)
+                return
+        }</span>
+        // Note: the Fetch standard guarantees that at most one
+        // Access-Control-Request-Headers header is present in the preflight request;
+        // see step 5.2 in https://fetch.spec.whatwg.org/#cors-preflight-fetch-0.
+        // However, some gateways split that header into multiple headers of the same name;
+        // see https://github.com/rs/cors/issues/184.
+        <span class="cov8" title="1">reqHeaders, found := r.Header["Access-Control-Request-Headers"]
+        if found &amp;&amp; !c.allowedHeadersAll &amp;&amp; !c.allowedHeaders.Accepts(reqHeaders) </span><span class="cov8" title="1">{
+                c.logf("  Preflight aborted: headers '%v' not allowed", reqHeaders)
+                return
+        }</span>
+        <span class="cov8" title="1">if c.allowedOriginsAll </span><span class="cov8" title="1">{
+                headers["Access-Control-Allow-Origin"] = headerOriginAll
+        }</span> else<span class="cov8" title="1"> {
+                headers["Access-Control-Allow-Origin"] = r.Header["Origin"]
+        }</span>
+        // Spec says: Since the list of methods can be unbounded, simply returning the method indicated
+        // by Access-Control-Request-Method (if supported) can be enough
+        <span class="cov8" title="1">headers["Access-Control-Allow-Methods"] = r.Header["Access-Control-Request-Method"]
+        for _, reqHeader := range reqHeaders </span><span class="cov8" title="1">{
+                if reqHeader != "" </span><span class="cov8" title="1">{
+                        // Spec says: Since the list of headers can be unbounded, simply returning supported headers
+                        // from Access-Control-Request-Headers can be enough
+                        headers["Access-Control-Allow-Headers"] = reqHeaders
+                        break</span>
+                }
+        }
+        <span class="cov8" title="1">if c.allowCredentials </span><span class="cov8" title="1">{
+                headers["Access-Control-Allow-Credentials"] = headerTrue
+        }</span>
+        <span class="cov8" title="1">if c.allowPrivateNetwork &amp;&amp; r.Header.Get("Access-Control-Request-Private-Network") == "true" </span><span class="cov8" title="1">{
+                headers["Access-Control-Allow-Private-Network"] = headerTrue
+        }</span>
+        <span class="cov8" title="1">if len(c.maxAge) &gt; 0 </span><span class="cov8" title="1">{
+                headers["Access-Control-Max-Age"] = c.maxAge
+        }</span>
+        <span class="cov8" title="1">c.logf("  Preflight response headers: %v", headers)</span>
+}
+
+// handleActualRequest handles simple cross-origin requests, actual request or redirects
+func (c *Cors) handleActualRequest(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        headers := w.Header()
+        origin := r.Header.Get("Origin")
+
+        allowed, additionalVaryHeaders := c.isOriginAllowed(r, origin)
+
+        // Always set Vary, see https://github.com/rs/cors/issues/10
+        if vary := headers["Vary"]; vary == nil </span><span class="cov8" title="1">{
+                headers["Vary"] = headerVaryOrigin
+        }</span> else<span class="cov0" title="0"> {
+                headers["Vary"] = append(vary, headerVaryOrigin[0])
+        }</span>
+        <span class="cov8" title="1">if len(additionalVaryHeaders) &gt; 0 </span><span class="cov8" title="1">{
+                headers.Add("Vary", strings.Join(convert(additionalVaryHeaders, http.CanonicalHeaderKey), ", "))
+        }</span>
+        <span class="cov8" title="1">if origin == "" </span><span class="cov8" title="1">{
+                c.logf("  Actual request no headers added: missing origin")
+                return
+        }</span>
+        <span class="cov8" title="1">if !allowed </span><span class="cov8" title="1">{
+                c.logf("  Actual request no headers added: origin '%s' not allowed", origin)
+                return
+        }</span>
+
+        // Note that spec does define a way to specifically disallow a simple method like GET or
+        // POST. Access-Control-Allow-Methods is only used for pre-flight requests and the
+        // spec doesn't instruct to check the allowed methods for simple cross-origin requests.
+        // We think it's a nice feature to be able to have control on those methods though.
+        <span class="cov8" title="1">if !c.isMethodAllowed(r.Method) </span><span class="cov8" title="1">{
+                c.logf("  Actual request no headers added: method '%s' not allowed", r.Method)
+                return
+        }</span>
+        <span class="cov8" title="1">if c.allowedOriginsAll </span><span class="cov8" title="1">{
+                headers["Access-Control-Allow-Origin"] = headerOriginAll
+        }</span> else<span class="cov8" title="1"> {
+                headers["Access-Control-Allow-Origin"] = r.Header["Origin"]
+        }</span>
+        <span class="cov8" title="1">if len(c.exposedHeaders) &gt; 0 </span><span class="cov8" title="1">{
+                headers["Access-Control-Expose-Headers"] = c.exposedHeaders
+        }</span>
+        <span class="cov8" title="1">if c.allowCredentials </span><span class="cov8" title="1">{
+                headers["Access-Control-Allow-Credentials"] = headerTrue
+        }</span>
+        <span class="cov8" title="1">c.logf("  Actual response added headers: %v", headers)</span>
+}
+
+// convenience method. checks if a logger is set.
+func (c *Cors) logf(format string, a ...any) <span class="cov8" title="1">{
+        if c.Log != nil </span><span class="cov8" title="1">{
+                c.Log.Printf(format, a...)
+        }</span>
+}
+
+// check the Origin of a request against the configured allowlist.
+//
+// A request without an Origin header has no origin to match, so this
+// reports false. Use it where an Origin is expected, such as Gorilla
+// WebSocket's CheckOrigin; the middleware itself still lets an
+// origin-less request through.
+func (c *Cors) OriginAllowed(r *http.Request) bool <span class="cov8" title="1">{
+        origin := r.Header.Get("Origin")
+        allowed, _ := c.isOriginAllowed(r, origin)
+        return allowed
+}</span>
+
+// isOriginAllowed checks if a given origin is allowed to perform cross-domain requests
+// on the endpoint
+func (c *Cors) isOriginAllowed(r *http.Request, origin string) (allowed bool, varyHeaders []string) <span class="cov8" title="1">{
+        if c.allowOriginFunc != nil </span><span class="cov8" title="1">{
+                return c.allowOriginFunc(r, origin)
+        }</span>
+        <span class="cov8" title="1">if c.allowedOriginsAll </span><span class="cov8" title="1">{
+                return true, nil
+        }</span>
+        <span class="cov8" title="1">origin = strings.ToLower(origin)
+        if slices.Contains(c.allowedOrigins, origin) </span><span class="cov8" title="1">{
+                return true, nil
+        }</span>
+        <span class="cov8" title="1">return slices.ContainsFunc(c.allowedWOrigins, func(w wildcard) bool </span><span class="cov8" title="1">{
+                return w.match(origin)
+        }</span>), nil
+}
+
+// isMethodAllowed checks if a given method can be used as part of a cross-domain request
+// on the endpoint
+func (c *Cors) isMethodAllowed(method string) bool <span class="cov8" title="1">{
+        if len(c.allowedMethods) == 0 </span><span class="cov8" title="1">{
+                // If no method allowed, always return false, even for preflight request
+                return false
+        }</span>
+        <span class="cov8" title="1">if method == http.MethodOptions </span><span class="cov8" title="1">{
+                // Always allow preflight requests
+                return true
+        }</span>
+        <span class="cov8" title="1">return slices.Contains(c.allowedMethods, method)</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">// adapted from github.com/jub0bs/cors
+package internal
+
+import (
+        "sort"
+        "strings"
+)
+
+// A SortedSet represents a mathematical set of strings sorted in
+// lexicographical order.
+// Each element has a unique position ranging from 0 (inclusive)
+// to the set's cardinality (exclusive).
+// The zero value represents an empty set.
+type SortedSet struct {
+        m      map[string]int
+        maxLen int
+}
+
+// NewSortedSet returns a SortedSet that contains all of elems,
+// but no other elements.
+func NewSortedSet(elems ...string) SortedSet <span class="cov8" title="1">{
+        sort.Strings(elems)
+        m := make(map[string]int)
+        var maxLen int
+        i := 0
+        for _, s := range elems </span><span class="cov8" title="1">{
+                if _, exists := m[s]; exists </span><span class="cov8" title="1">{
+                        continue</span>
+                }
+                <span class="cov8" title="1">m[s] = i
+                i++
+                maxLen = max(maxLen, len(s))</span>
+        }
+        <span class="cov8" title="1">return SortedSet{
+                m:      m,
+                maxLen: maxLen,
+        }</span>
+}
+
+// Size returns the cardinality of set.
+func (set SortedSet) Size() int <span class="cov8" title="1">{
+        return len(set.m)
+}</span>
+
+// String sorts joins the elements of set (in lexicographical order)
+// with a comma and returns the resulting string.
+func (set SortedSet) String() string <span class="cov8" title="1">{
+        elems := make([]string, len(set.m))
+        for elem, i := range set.m </span><span class="cov8" title="1">{
+                elems[i] = elem // safe indexing, by construction of SortedSet
+        }</span>
+        <span class="cov8" title="1">return strings.Join(elems, ",")</span>
+}
+
+// Accepts reports whether values is a sequence of list-based field values
+// whose elements are
+//   - all members of set,
+//   - sorted in lexicographical order,
+//   - unique.
+func (set SortedSet) Accepts(values []string) bool <span class="cov8" title="1">{
+        var ( // effectively constant
+                maxLen = maxOWSBytes + set.maxLen + maxOWSBytes + 1 // +1 for comma
+        )
+        var (
+                posOfLastNameSeen = -1
+                name              string
+                commaFound        bool
+                emptyElements     int
+                ok                bool
+        )
+        for _, s := range values </span><span class="cov8" title="1">{
+                for </span><span class="cov8" title="1">{
+                        // As a defense against maliciously long names in s,
+                        // we process only a small number of s's leading bytes per iteration.
+                        name, s, commaFound = cutAtComma(s, maxLen)
+                        name, ok = trimOWS(name, maxOWSBytes)
+                        if !ok </span><span class="cov8" title="1">{
+                                return false
+                        }</span>
+                        <span class="cov8" title="1">if name == "" </span><span class="cov8" title="1">{
+                                // RFC 9110 requires recipients to tolerate
+                                // "a reasonable number of empty list elements"; see
+                                // https://httpwg.org/specs/rfc9110.html#abnf.extension.recipient.
+                                emptyElements++
+                                if emptyElements &gt; maxEmptyElements </span><span class="cov8" title="1">{
+                                        return false
+                                }</span>
+                                <span class="cov8" title="1">if !commaFound </span><span class="cov8" title="1">{ // We have now exhausted the names in s.
+                                        break</span>
+                                }
+                                <span class="cov8" title="1">continue</span>
+                        }
+                        <span class="cov8" title="1">pos, ok := set.m[name]
+                        if !ok </span><span class="cov8" title="1">{
+                                return false
+                        }</span>
+                        // The names in s are expected to be sorted in lexicographical order
+                        // and to each appear at most once.
+                        // Therefore, the positions (in set) of the names that
+                        // appear in s should form a strictly increasing sequence.
+                        // If that's not actually the case, bail out.
+                        <span class="cov8" title="1">if pos &lt;= posOfLastNameSeen </span><span class="cov8" title="1">{
+                                return false
+                        }</span>
+                        <span class="cov8" title="1">posOfLastNameSeen = pos
+                        if !commaFound </span><span class="cov8" title="1">{ // We have now exhausted the names in s.
+                                break</span>
+                        }
+                }
+        }
+        <span class="cov8" title="1">return true</span>
+}
+
+const (
+        maxOWSBytes      = 1  // number of leading/trailing OWS bytes tolerated
+        maxEmptyElements = 16 // number of empty list elements tolerated
+)
+
+func cutAtComma(s string, n int) (before, after string, found bool) <span class="cov8" title="1">{
+        // Note: this implementation draws inspiration from strings.Cut's.
+        end := min(len(s), n)
+        if i := strings.IndexByte(s[:end], ','); i &gt;= 0 </span><span class="cov8" title="1">{
+                after = s[i+1:] // deal with this first to save one bounds check
+                return s[:i], after, true
+        }</span>
+        <span class="cov8" title="1">return s, "", false</span>
+}
+
+// TrimOWS trims up to n bytes of [optional whitespace (OWS)]
+// from the start of and/or the end of s.
+// If no more than n bytes of OWS are found at the start of s
+// and no more than n bytes of OWS are found at the end of s,
+// it returns the trimmed result and true.
+// Otherwise, it returns the original string and false.
+//
+// [optional whitespace (OWS)]: https://httpwg.org/specs/rfc9110.html#whitespace
+func trimOWS(s string, n int) (trimmed string, ok bool) <span class="cov8" title="1">{
+        if s == "" </span><span class="cov8" title="1">{
+                return s, true
+        }</span>
+        <span class="cov8" title="1">trimmed, ok = trimRightOWS(s, n)
+        if !ok </span><span class="cov8" title="1">{
+                return s, false
+        }</span>
+        <span class="cov8" title="1">trimmed, ok = trimLeftOWS(trimmed, n)
+        if !ok </span><span class="cov8" title="1">{
+                return s, false
+        }</span>
+        <span class="cov8" title="1">return trimmed, true</span>
+}
+
+func trimLeftOWS(s string, n int) (string, bool) <span class="cov8" title="1">{
+        sCopy := s
+        var i int
+        for len(s) &gt; 0 </span><span class="cov8" title="1">{
+                if i &gt; n </span><span class="cov8" title="1">{
+                        return sCopy, false
+                }</span>
+                <span class="cov8" title="1">if !(s[0] == ' ' || s[0] == '\t') </span><span class="cov8" title="1">{
+                        break</span>
+                }
+                <span class="cov8" title="1">s = s[1:]
+                i++</span>
+        }
+        <span class="cov8" title="1">return s, true</span>
+}
+
+func trimRightOWS(s string, n int) (string, bool) <span class="cov8" title="1">{
+        sCopy := s
+        var i int
+        for len(s) &gt; 0 </span><span class="cov8" title="1">{
+                if i &gt; n </span><span class="cov8" title="1">{
+                        return sCopy, false
+                }</span>
+                <span class="cov8" title="1">last := len(s) - 1
+                if !(s[last] == ' ' || s[last] == '\t') </span><span class="cov8" title="1">{
+                        break</span>
+                }
+                <span class="cov8" title="1">s = s[:last]
+                i++</span>
+        }
+        <span class="cov8" title="1">return s, true</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package cors
+
+import (
+        "strings"
+)
+
+type wildcard struct {
+        prefix string
+        suffix string
+}
+
+func (w wildcard) match(s string) bool <span class="cov8" title="1">{
+        return len(s) &gt;= len(w.prefix)+len(w.suffix) &amp;&amp;
+                strings.HasPrefix(s, w.prefix) &amp;&amp;
+                strings.HasSuffix(s, w.suffix)
+}</span>
+
+// convert converts a list of string using the passed converter function
+func convert(s []string, f func(string) string) []string <span class="cov8" title="1">{
+        out := make([]string, len(s))
+        for i := range s </span><span class="cov8" title="1">{
+                out[i] = f(s[i])
+        }</span>
+        <span class="cov8" title="1">return out</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
